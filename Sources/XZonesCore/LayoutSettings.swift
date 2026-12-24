@@ -40,6 +40,9 @@ public struct LayoutSettings: Codable, Equatable, Sendable {
         self.sensitivityRadius = sensitivityRadius
     }
 
+    /// Largest zone count offered in the menu. Above 11, Priority Grid falls back to Grid.
+    public static let maxZoneCount = 16
+
     /// Same defaults as FancyZonesData/LayoutDefaults.h.
     public static let `default` = LayoutSettings(
         type: .priorityGrid,

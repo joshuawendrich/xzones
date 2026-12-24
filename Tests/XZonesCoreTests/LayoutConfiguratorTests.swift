@@ -58,20 +58,29 @@ struct LayoutConfiguratorTests {
         #expect(LayoutConfigurator.zones(for: settings(.blank, count: 3, spacing: 16), workAreaWidth: 1920, workAreaHeight: 1080).isEmpty)
     }
 
-    // Layout.Spec.cpp: ValidValues and ZeroSpacing
-    @Test(arguments: [(1024, 768), (1280, 720), (1366, 768), (1440, 900), (1920, 1080)], [0, 10])
+    // Layout.Spec.cpp: ValidValues and ZeroSpacing, extended to the menu's maximum and the default spacing.
+    @Test(arguments: [(1024, 768), (1280, 720), (1366, 768), (1440, 900), (1920, 1080)], [0, 10, 16])
     func allTemplatesProduceValidZonesInsideWorkArea(size: (Int, Int), spacing: Int) {
         for type in LayoutType.allCases where type != .blank {
-            let zones = LayoutConfigurator.zones(for: settings(type, count: 10, spacing: spacing), workAreaWidth: size.0, workAreaHeight: size.1)
-            #expect(zones.count == 10, "\(type)")
-            for zone in zones {
-                #expect(zone.rect.left >= 0 && zone.rect.top >= 0)
-                #expect(zone.rect.left < zone.rect.right && zone.rect.top < zone.rect.bottom)
-                if type != .focus {
-                    #expect(zone.rect.right <= size.0 && zone.rect.bottom <= size.1, "\(type)")
+            for count in [10, LayoutSettings.maxZoneCount] {
+                let zones = LayoutConfigurator.zones(for: settings(type, count: count, spacing: spacing), workAreaWidth: size.0, workAreaHeight: size.1)
+                #expect(zones.count == count, "\(type) with \(count) zones")
+                #expect(zones.map(\.index) == Array(0..<count), "\(type) with \(count) zones")
+                for zone in zones {
+                    #expect(zone.rect.left >= 0 && zone.rect.top >= 0)
+                    #expect(zone.rect.left < zone.rect.right && zone.rect.top < zone.rect.bottom)
+                    if type != .focus {
+                        #expect(zone.rect.right <= size.0 && zone.rect.bottom <= size.1, "\(type) with \(count) zones")
+                    }
                 }
             }
         }
+    }
+
+    @Test func gridWithSixteenZonesIsFourByFour() {
+        let zones = LayoutConfigurator.zones(for: settings(.grid, count: 16, spacing: 0), workAreaWidth: 1600, workAreaHeight: 800)
+        #expect(Set(zones.map(\.rect.width)) == [400])
+        #expect(Set(zones.map(\.rect.height)) == [200])
     }
 
     // Layout.Spec.cpp: HorizontallyBigSpacing and VerticallyBigSpacing

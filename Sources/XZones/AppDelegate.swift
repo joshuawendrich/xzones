@@ -78,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if current.type.usesZoneCount {
             let countMenu = NSMenu()
-            for count in 1...10 {
+            for count in 1...LayoutSettings.maxZoneCount {
                 let item = ActionItem("\(count)") { [weak self] in
                     self?.update(workArea) { $0.zoneCount = count }
                 }
