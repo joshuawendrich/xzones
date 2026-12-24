@@ -1,6 +1,24 @@
 import AppKit
 import os
 
+/// The modifier keys that matter during a drag, as in FancyZones' DraggingState:
+/// Shift shows the zones, Ctrl selects several zones.
+struct DragModifiers: Equatable {
+    var shift: Bool
+    var control: Bool
+
+    init(_ flags: CGEventFlags) {
+        shift = flags.contains(.maskShift)
+        control = flags.contains(.maskControl)
+    }
+
+    /// The keys as they are pressed right now. Unlike keyboard event taps or monitors, this needs
+    /// no Input Monitoring permission.
+    static var current: DragModifiers {
+        DragModifiers(CGEventSource.flagsState(.combinedSessionState))
+    }
+}
+
 /// Watches left-mouse events system-wide. This replaces FancyZones' `SetWinEventHook` for
 /// move/size events, which have no public equivalent on macOS.
 ///
@@ -10,7 +28,7 @@ import os
 final class MouseEventTap {
     enum Event {
         case down(CGPoint)
-        case dragged(CGPoint, shift: Bool)
+        case dragged(CGPoint, DragModifiers)
         case up(CGPoint)
     }
 
@@ -35,11 +53,11 @@ final class MouseEventTap {
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
             if let userInfo {
                 let location = event.location
-                let shift = event.flags.contains(.maskShift)
+                let modifiers = DragModifiers(event.flags)
                 let tap = Unmanaged<MouseEventTap>.fromOpaque(userInfo).takeUnretainedValue()
                 // The run loop source is added to the main run loop, so this runs on the main thread.
                 MainActor.assumeIsolated {
-                    tap.receive(type, location: location, shift: shift)
+                    tap.receive(type, location: location, modifiers: modifiers)
                 }
             }
             return Unmanaged.passUnretained(event)
@@ -67,12 +85,12 @@ final class MouseEventTap {
         return true
     }
 
-    private func receive(_ type: CGEventType, location: CGPoint, shift: Bool) {
+    private func receive(_ type: CGEventType, location: CGPoint, modifiers: DragModifiers) {
         switch type {
         case .leftMouseDown:
             handler?(.down(location))
         case .leftMouseDragged:
-            handler?(.dragged(location, shift: shift))
+            handler?(.dragged(location, modifiers))
         case .leftMouseUp:
             handler?(.up(location))
         case .tapDisabledByTimeout, .tapDisabledByUserInput:

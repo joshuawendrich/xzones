@@ -40,6 +40,21 @@ public enum ZoneSelector {
         return captured.map(\.index)
     }
 
+    /// Port of `Layout::GetCombinedZoneRange`: all zones that lie completely inside the bounding
+    /// rectangle of `initial` and `final`. In a grid this fills in the zones between the anchor
+    /// and the cursor, so the selection is always a rectangle.
+    public static func combinedZoneRange(initial: [Int], final: [Int], zones: [Zone]) -> [Int] {
+        // std::set_union of two sorted index sets.
+        let combined = Set(initial).union(final).sorted()
+        guard let bounds = boundingRect(of: combined, in: zones) else { return [] }
+        return zones
+            .filter { zone in
+                let r = zone.rect
+                return bounds.left <= r.left && r.right <= bounds.right && bounds.top <= r.top && r.bottom <= bounds.bottom
+            }
+            .map(\.index)
+    }
+
     /// Bounding rectangle of the selected zones, i.e. where the window should go.
     public static func boundingRect(of indices: [Int], in zones: [Zone]) -> ZoneRect? {
         let rects = zones.filter { indices.contains($0.index) }.map(\.rect)

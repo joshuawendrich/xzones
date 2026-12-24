@@ -14,6 +14,9 @@ import XZonesCore
 ///
 /// Accessibility calls are IPC to other apps, so none happen on a plain click. The first one
 /// happens on the first drag event, and they stop once the drag is known to move a window.
+///
+/// While moving: Shift shows the zones ("snapping mode"), and Ctrl additionally selects every zone
+/// between the zone where Ctrl was pressed and the zone under the cursor.
 @MainActor
 final class DragSnapController {
     private struct Session {
@@ -24,10 +27,10 @@ final class DragSnapController {
         let startSize: CGSize
         var isMoving = false
         var cursor: CGPoint
-        var shift = false
+        var modifiers = DragModifiers(CGEventFlags())
         var workArea: WorkArea?
         var zones: [Zone] = []
-        var selected: [Int] = []
+        var highlighted = HighlightedZones()
     }
 
     private enum State {
@@ -44,13 +47,13 @@ final class DragSnapController {
     private static let notAWindowDragDistance: CGFloat = 40
     private static let notAWindowDragDelay: TimeInterval = 0.3
 
-    /// Shift can change while the mouse is still, which produces no mouse events. FancyZones
-    /// handles this with a separate keyboard hook. Here the modifier state is polled, only while
-    /// a window is being dragged.
-    private static let shiftPollInterval: TimeInterval = 1.0 / 60
+    /// Shift and Ctrl can change while the mouse is still, which produces no mouse events.
+    /// FancyZones handles this with a separate keyboard hook. Here the modifier state is polled,
+    /// only while a window is being dragged.
+    private static let modifierPollInterval: TimeInterval = 1.0 / 60
 
     private var state = State.idle
-    private var shiftPollTimer: Timer?
+    private var modifierPollTimer: Timer?
     private let overlay: ZoneOverlay
     private let layouts: LayoutStore
     private let log = Logger(subsystem: "com.joshuawendrich.xzones", category: "DragSnap")
@@ -63,22 +66,22 @@ final class DragSnapController {
     func handle(_ event: MouseEventTap.Event) {
         switch event {
         case .down(let point):
-            stopShiftPolling()
+            stopModifierPolling()
             state = .pressed(point, ProcessInfo.processInfo.systemUptime)
-        case .dragged(let point, let shift):
-            dragged(to: point, shift: shift)
+        case .dragged(let point, let modifiers):
+            dragged(to: point, modifiers: modifiers)
         case .up(let point):
             finish(at: point)
         }
     }
 
-    private func dragged(to point: CGPoint, shift: Bool) {
+    private func dragged(to point: CGPoint, modifiers: DragModifiers) {
         switch state {
         case .idle, .ignored:
             return
         case .pressed(let start, let time):
             state = beginSession(at: start, time: time, cursor: point)
-            if case .tracking = state { dragged(to: point, shift: shift) }
+            if case .tracking = state { dragged(to: point, modifiers: modifiers) }
         case .tracking(var session):
             session.cursor = point
             if !session.isMoving {
@@ -92,9 +95,9 @@ final class DragSnapController {
                     return
                 }
                 log.debug("Window drag detected (pid \(session.window.pid))")
-                startShiftPolling()
+                startModifierPolling()
             }
-            session.shift = shift
+            session.modifiers = modifiers
             updateZones(&session)
             state = .tracking(session)
         }
@@ -127,10 +130,12 @@ final class DragSnapController {
         return isSomethingElse ? nil : session
     }
 
-    /// Shows, updates or hides the overlay for the session's cursor and Shift state.
+    /// Shows, updates or hides the overlay for the session's cursor and modifier state.
+    /// Mirrors WindowMouseSnap::MoveSizeUpdate.
     private func updateZones(_ session: inout Session) {
-        guard session.shift, let screen = ScreenGeometry.screen(containingQuartzPoint: session.cursor) else {
-            session.selected = []
+        guard session.modifiers.shift, let screen = ScreenGeometry.screen(containingQuartzPoint: session.cursor) else {
+            // Leaving snapping mode clears the selection and the Ctrl anchor (SwitchSnappingMode).
+            session.highlighted.reset()
             overlay.hide()
             return
         }
@@ -138,7 +143,9 @@ final class DragSnapController {
         let workArea = screen.workArea
         if workArea != session.workArea {
             // The cursor moved to another screen (or this is the first update): load its layout.
+            // FancyZones also resets the highlighted zones here, so a Ctrl anchor never spans screens.
             session.workArea = workArea
+            session.highlighted.reset()
             session.zones = LayoutConfigurator.zones(
                 for: layouts.layout(forScreen: workArea.screenID),
                 workAreaWidth: workArea.width,
@@ -150,47 +157,45 @@ final class DragSnapController {
             x: Int((session.cursor.x - workArea.quartzFrame.minX).rounded(.down)),
             y: Int((session.cursor.y - workArea.quartzFrame.minY).rounded(.down))
         )
-        let radius = layouts.layout(forScreen: workArea.screenID).sensitivityRadius
-        session.selected = ZoneSelector.zoneIndices(at: relative, zones: session.zones, sensitivityRadius: radius)
+        session.highlighted.update(
+            point: relative,
+            layoutZones: session.zones,
+            sensitivityRadius: layouts.layout(forScreen: workArea.screenID).sensitivityRadius,
+            selectManyZones: session.modifiers.control
+        )
 
         if session.zones.isEmpty {
             overlay.hide()
         } else {
-            overlay.show(zones: session.zones, highlighted: session.selected, on: workArea)
+            overlay.show(zones: session.zones, highlighted: session.highlighted.zones, on: workArea)
         }
     }
 
-    // MARK: - Shift polling
+    // MARK: - Modifier polling
 
-    /// Reads the modifier keys as they are right now. Unlike keyboard event taps or monitors,
-    /// this needs no Input Monitoring permission.
-    private static var isShiftDown: Bool {
-        CGEventSource.flagsState(.combinedSessionState).contains(.maskShift)
-    }
-
-    private func startShiftPolling() {
-        stopShiftPolling()
-        let timer = Timer(timeInterval: Self.shiftPollInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.pollShift() }
+    private func startModifierPolling() {
+        stopModifierPolling()
+        let timer = Timer(timeInterval: Self.modifierPollInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pollModifiers() }
         }
         // Common modes keep the timer firing while one of XZones' menus is open.
         RunLoop.main.add(timer, forMode: .common)
-        shiftPollTimer = timer
+        modifierPollTimer = timer
     }
 
-    private func stopShiftPolling() {
-        shiftPollTimer?.invalidate()
-        shiftPollTimer = nil
+    private func stopModifierPolling() {
+        modifierPollTimer?.invalidate()
+        modifierPollTimer = nil
     }
 
-    private func pollShift() {
+    private func pollModifiers() {
         guard case .tracking(var session) = state, session.isMoving else {
-            stopShiftPolling()
+            stopModifierPolling()
             return
         }
-        let shift = Self.isShiftDown
-        guard shift != session.shift else { return }
-        session.shift = shift
+        let modifiers = DragModifiers.current
+        guard modifiers != session.modifiers else { return }
+        session.modifiers = modifiers
         updateZones(&session)
         state = .tracking(session)
     }
@@ -199,20 +204,21 @@ final class DragSnapController {
 
     private func finish(at point: CGPoint) {
         defer {
-            stopShiftPolling()
+            stopModifierPolling()
             state = .idle
             overlay.hide()
         }
         guard case .tracking(var session) = state, session.isMoving else { return }
 
         // Decide from the state at release, not from the last drag event or poll. This covers
-        // pressing Shift just before letting go without moving the mouse.
+        // pressing Shift or Ctrl just before letting go without moving the mouse.
         session.cursor = point
-        session.shift = Self.isShiftDown
+        session.modifiers = DragModifiers.current
         updateZones(&session)
 
+        let zoneIndices = session.highlighted.zones
         guard let workArea = session.workArea,
-              let zoneRect = ZoneSelector.boundingRect(of: session.selected, in: session.zones) else { return }
+              let zoneRect = ZoneSelector.boundingRect(of: zoneIndices, in: session.zones) else { return }
 
         let target = CGRect(
             x: workArea.quartzFrame.minX + CGFloat(zoneRect.left),
@@ -221,7 +227,7 @@ final class DragSnapController {
             height: CGFloat(zoneRect.height)
         )
         let window = session.window
-        log.debug("Snapping to zones \(session.selected) at \(target.debugDescription, privacy: .public)")
+        log.debug("Snapping to zones \(zoneIndices) at \(target.debugDescription, privacy: .public)")
 
         // Let the window server finish its own drag handling first. Otherwise the final drag
         // position can land after our move and win.
