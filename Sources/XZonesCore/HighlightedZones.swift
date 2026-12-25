@@ -1,3 +1,7 @@
+// Portions of this file are derived from Microsoft PowerToys (FancyZones),
+// Copyright (c) Microsoft Corporation, licensed under the MIT License.
+// See THIRD_PARTY_NOTICES.md for the full license text.
+
 /// The zones highlighted during a drag. Port of FancyZonesLib/HighlightedZones.cpp.
 ///
 /// With "select many zones" active (Ctrl held), the zones under the cursor when it became active

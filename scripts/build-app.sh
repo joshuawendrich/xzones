@@ -18,6 +18,8 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/XZones" "$APP/Contents/MacOS/XZones"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+# Required by the MIT license of the code derived from PowerToys; shown in About XZones.
+cp THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md"
 
 # macOS remembers the Accessibility grant per code signature. With a real certificate the grant
 # survives rebuilds. An ad-hoc signature ("-") changes with every build, so you'd have to

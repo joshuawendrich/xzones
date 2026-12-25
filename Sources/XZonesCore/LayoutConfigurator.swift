@@ -1,3 +1,7 @@
+// Portions of this file are derived from Microsoft PowerToys (FancyZones),
+// Copyright (c) Microsoft Corporation, licensed under the MIT License.
+// See THIRD_PARTY_NOTICES.md for the full license text.
+
 /// Port of PowerToys FancyZonesLib/LayoutConfigurator.cpp.
 ///
 /// All math is integer math on purpose: FancyZones distributes rounding remainders so that the

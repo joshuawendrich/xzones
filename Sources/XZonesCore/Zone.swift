@@ -1,3 +1,7 @@
+// Portions of this file are derived from Microsoft PowerToys (FancyZones),
+// Copyright (c) Microsoft Corporation, licensed under the MIT License.
+// See THIRD_PARTY_NOTICES.md for the full license text.
+
 /// A rectangle in integer points with a top-left origin, matching Win32 `RECT` semantics
 /// (`right` and `bottom` are exclusive). Using the same representation as FancyZones keeps
 /// the ported layout math identical, including its integer rounding.

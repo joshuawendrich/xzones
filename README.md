@@ -1,7 +1,10 @@
 # XZones
 
-A native macOS take on [PowerToys FancyZones](https://learn.microsoft.com/windows/powertoys/fancyzones):
-hold **Shift** while dragging a window, and it snaps into a zone of the screen's layout.
+A macOS window manager inspired by [FancyZones](https://learn.microsoft.com/windows/powertoys/fancyzones)
+from Microsoft PowerToys: hold **Shift** while dragging a window, and it snaps into a zone of the
+screen's layout.
+
+XZones is an independent project and is not affiliated with, endorsed by, or sponsored by Microsoft.
 
 ## Build and run
 
@@ -41,6 +44,14 @@ Logs: `log stream --predicate 'subsystem == "com.joshuawendrich.xzones"' --level
 | `Sources/XZones/AXWindow.swift` | Moves other apps' windows | `SetWindowPos` |
 | `Sources/XZones/ZoneOverlay.swift` | Zone preview while dragging | `ZonesOverlay.cpp` |
 | `Sources/XZones/LayoutStore.swift` | Per-screen layout persistence | `AppliedLayouts.cpp` |
+
+## License
+
+Copyright © 2026 Joshua Wendrich. All rights reserved, see [LICENSE](LICENSE).
+
+Parts of XZones are derived from Microsoft PowerToys, which is licensed under the MIT License.
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists those parts and contains the license text.
+The build script copies it into the app, where it appears under **About XZones**.
 
 ## Not yet implemented
 

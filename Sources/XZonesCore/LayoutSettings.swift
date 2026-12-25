@@ -1,3 +1,7 @@
+// Portions of this file are derived from Microsoft PowerToys (FancyZones),
+// Copyright (c) Microsoft Corporation, licensed under the MIT License.
+// See THIRD_PARTY_NOTICES.md for the full license text.
+
 /// Built-in layout templates. Mirrors `ZoneSetLayoutType` in FancyZonesDataTypes.h
 /// (custom layouts are not part of the MVP).
 public enum LayoutType: String, Codable, CaseIterable, Sendable {

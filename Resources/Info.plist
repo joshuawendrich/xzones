@@ -21,6 +21,8 @@
     <!-- Menu-bar app: no Dock icon and no app menu. -->
     <key>LSUIElement</key>
     <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 Joshua Wendrich. All rights reserved. Includes code from Microsoft PowerToys (MIT License). Not affiliated with Microsoft.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

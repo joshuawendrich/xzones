@@ -59,7 +59,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
+        menu.addItem(ActionItem("About XZones") { Self.showAboutPanel() })
         menu.addItem(ActionItem("Quit XZones", key: "q") { NSApp.terminate(nil) })
+    }
+
+    /// The standard About panel, with the third-party notices as credits. Shipping the notices in
+    /// the app is what the MIT license of the FancyZones-derived code requires.
+    private static func showAboutPanel() {
+        var options: [NSApplication.AboutPanelOptionKey: Any] = [:]
+        if let url = Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "md"),
+           let text = try? String(contentsOf: url, encoding: .utf8) {
+            options[.credits] = NSAttributedString(
+                string: text,
+                attributes: [
+                    .font: NSFont.monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular),
+                    .foregroundColor: NSColor.labelColor,
+                ]
+            )
+        }
+        // A menu-bar app is never active on its own, so bring it forward or the panel opens behind other windows.
+        NSApp.activate()
+        NSApp.orderFrontStandardAboutPanel(options: options)
     }
 
     private func addLayoutItems(for workArea: WorkArea, to menu: NSMenu) {
