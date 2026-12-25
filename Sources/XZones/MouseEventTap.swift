@@ -28,7 +28,7 @@ struct DragModifiers: Equatable {
 final class MouseEventTap {
     enum Event {
         case down(CGPoint)
-        case dragged(CGPoint, DragModifiers)
+        case dragged(CGPoint)
         case up(CGPoint)
     }
 
@@ -53,11 +53,10 @@ final class MouseEventTap {
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
             if let userInfo {
                 let location = event.location
-                let modifiers = DragModifiers(event.flags)
                 let tap = Unmanaged<MouseEventTap>.fromOpaque(userInfo).takeUnretainedValue()
                 // The run loop source is added to the main run loop, so this runs on the main thread.
                 MainActor.assumeIsolated {
-                    tap.receive(type, location: location, modifiers: modifiers)
+                    tap.receive(type, location: location)
                 }
             }
             return Unmanaged.passUnretained(event)
@@ -85,17 +84,18 @@ final class MouseEventTap {
         return true
     }
 
-    private func receive(_ type: CGEventType, location: CGPoint, modifiers: DragModifiers) {
+    private func receive(_ type: CGEventType, location: CGPoint) {
         switch type {
         case .leftMouseDown:
             handler?(.down(location))
         case .leftMouseDragged:
-            handler?(.dragged(location, modifiers))
+            handler?(.dragged(location))
         case .leftMouseUp:
             handler?(.up(location))
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            // macOS turns off taps whose callbacks are too slow. Without this the app would
-            // silently stop working after one slow Accessibility call.
+            // macOS turns off taps whose callbacks are too slow, e.g. when the whole system
+            // stalls. Without this the app would silently stop working. Events lost meanwhile are
+            // recovered by DragSnapController (lost mouse-down and mouse-up).
             log.notice("Event tap was disabled by the system, re-enabling")
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
         default:

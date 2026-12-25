@@ -40,7 +40,9 @@ Logs: `log stream --predicate 'subsystem == "com.joshuawendrich.xzones"' --level
 | `Sources/XZonesCore/ZoneSelector.swift` | Which zones the cursor selects | `Layout::ZonesFromPoint`, `GetCombinedZoneRange` |
 | `Sources/XZonesCore/HighlightedZones.swift` | Selection during a drag, Ctrl anchor | `HighlightedZones.cpp` |
 | `Sources/XZones/MouseEventTap.swift` | System-wide mouse events | `SetWinEventHook` in `FancyZonesApp.cpp` |
-| `Sources/XZones/DragSnapController.swift` | Detects window drags and snaps | `WindowMouseSnap.cpp` |
+| `Sources/XZonesCore/WindowDragDetector.swift` | Is the current drag moving a window? | `EVENT_SYSTEM_MOVESIZESTART` |
+| `Sources/XZones/WindowServer.swift` | Window frames from the window server | `GetWindowRect` |
+| `Sources/XZones/DragSnapController.swift` | Shows zones while moving + Shift, snaps on drop | `WindowMouseSnap.cpp` |
 | `Sources/XZones/AXWindow.swift` | Moves other apps' windows | `SetWindowPos` |
 | `Sources/XZones/ZoneOverlay.swift` | Zone preview while dragging | `ZonesOverlay.cpp` |
 | `Sources/XZones/LayoutStore.swift` | Per-screen layout persistence | `AppliedLayouts.cpp` |

@@ -2,58 +2,29 @@ import AppKit
 import os
 import XZonesCore
 
-/// Turns raw mouse events into "Shift-drag a window into a zone". This plays the role of
-/// FancyZones' WindowMouseSnap together with the MoveSizeStart/Update/End handling in FancyZones.cpp.
+/// Turns mouse events into "Shift-drag a window into a zone". This plays the role of FancyZones'
+/// WindowMouseSnap together with the MoveSizeStart/Update/End handling in FancyZones.cpp.
 ///
-/// Windows tells FancyZones when a window drag starts. macOS doesn't, so XZones infers it:
+/// The rule is simple: **the overlay is visible while a window is being moved and Shift is down.**
 ///
-///     idle ──mouse down──▶ pressed ──first drag──▶ tracking ──window moved──▶ moving
-///                                         │                 │
-///                                         ▼                 ▼  resized, or the window stays put
-///                                      ignored ◀────────────┘  although the cursor moved away
+/// - "A window is being moved" comes from `WindowDragDetector`, fed with window-server frames.
+/// - Shift and Ctrl are read from the live key state.
+/// - Everything is re-evaluated in one place, `refresh()`, on every drag event and on a 60 Hz
+///   tick. The tick covers key changes while the mouse is still and recovers a lost mouse-up.
 ///
-/// Accessibility calls are IPC to other apps, so none happen on a plain click. The first one
-/// happens on the first drag event, and they stop once the drag is known to move a window.
-///
-/// While moving: Shift shows the zones ("snapping mode"), and Ctrl additionally selects every zone
-/// between the zone where Ctrl was pressed and the zone under the cursor.
+/// Accessibility (IPC to the dragged app) is used only once, after the drop, to move the window.
 @MainActor
 final class DragSnapController {
-    private struct Session {
-        let window: AXWindow
-        let startCursor: CGPoint
-        let startTime: TimeInterval
-        let startOrigin: CGPoint
-        let startSize: CGSize
-        var isMoving = false
-        var cursor: CGPoint
-        var modifiers = DragModifiers(CGEventFlags())
-        var workArea: WorkArea?
-        var zones: [Zone] = []
-        var highlighted = HighlightedZones()
-    }
+    private static let pollInterval: TimeInterval = 1.0 / 60
 
-    private enum State {
-        case idle
-        case pressed(CGPoint, TimeInterval)
-        case tracking(Session)
-        case ignored
-    }
+    private var detector = WindowDragDetector()
+    private var cursor = CGPoint.zero
+    private var modifiers = DragModifiers(CGEventFlags())
+    private var workArea: WorkArea?
+    private var zones: [Zone] = []
+    private var highlighted = HighlightedZones()
+    private var pollTimer: Timer?
 
-    /// A drag counts as "not a window drag" (text selection, drawing, dragging inside the content)
-    /// only if the window stays put although the cursor moved this far *and* this much time
-    /// passed. The time part matters because an app can report its new window position a few
-    /// events late, and a fast drag covers the distance before that.
-    private static let notAWindowDragDistance: CGFloat = 40
-    private static let notAWindowDragDelay: TimeInterval = 0.3
-
-    /// Shift and Ctrl can change while the mouse is still, which produces no mouse events.
-    /// FancyZones handles this with a separate keyboard hook. Here the modifier state is polled,
-    /// only while a window is being dragged.
-    private static let modifierPollInterval: TimeInterval = 1.0 / 60
-
-    private var state = State.idle
-    private var modifierPollTimer: Timer?
     private let overlay: ZoneOverlay
     private let layouts: LayoutStore
     private let log = Logger(subsystem: "com.joshuawendrich.xzones", category: "DragSnap")
@@ -66,159 +37,111 @@ final class DragSnapController {
     func handle(_ event: MouseEventTap.Event) {
         switch event {
         case .down(let point):
-            stopModifierPolling()
-            state = .pressed(point, ProcessInfo.processInfo.systemUptime)
-        case .dragged(let point, let modifiers):
-            dragged(to: point, modifiers: modifiers)
+            endDrag()
+            cursor = point
+            // Capture the window right at mouse down, before it can move away from the cursor.
+            detector.mouseDown(on: WindowServer.window(at: point))
+        case .dragged(let point):
+            cursor = point
+            startPolling()
+            refresh()
         case .up(let point):
-            finish(at: point)
+            cursor = point
+            drop()
         }
     }
 
-    private func dragged(to point: CGPoint, modifiers: DragModifiers) {
-        switch state {
-        case .idle, .ignored:
-            return
-        case .pressed(let start, let time):
-            state = beginSession(at: start, time: time, cursor: point)
-            if case .tracking = state { dragged(to: point, modifiers: modifiers) }
-        case .tracking(var session):
-            session.cursor = point
-            if !session.isMoving {
-                guard let next = detectMove(session) else {
-                    state = .ignored
-                    return
-                }
-                session = next
-                guard session.isMoving else {
-                    state = .tracking(session)
-                    return
-                }
-                log.debug("Window drag detected (pid \(session.window.pid))")
-                startModifierPolling()
-            }
-            session.modifiers = modifiers
-            updateZones(&session)
-            state = .tracking(session)
+    // MARK: - The single update path
+
+    private func refresh() {
+        let wasMoving = detector.movingWindow != nil
+        detector.update(cursor: cursor, windowAt: WindowServer.window(at:), frameOf: WindowServer.frame(of:))
+        if !wasMoving, let window = detector.movingWindow {
+            log.debug("Window drag detected (window \(window.id), pid \(window.pid))")
         }
+        modifiers = .current
+        updateOverlay()
     }
 
-    private func beginSession(at start: CGPoint, time: TimeInterval, cursor: CGPoint) -> State {
-        guard let window = AXWindow.at(start),
-              window.pid != ProcessInfo.processInfo.processIdentifier,
-              window.canBeSnapped,
-              let origin = window.position,
-              let size = window.size else { return .ignored }
-        return .tracking(Session(window: window, startCursor: start, startTime: time, startOrigin: origin, startSize: size, cursor: cursor))
-    }
-
-    /// Returns the session with `isMoving` set once the window follows the cursor, or nil if this
-    /// drag isn't moving the window.
-    private func detectMove(_ session: Session) -> Session? {
-        guard let origin = session.window.position, let size = session.window.size else { return nil }
-        if size != session.startSize {
-            return nil // The user is resizing, which FancyZones doesn't snap either.
-        }
-        if origin != session.startOrigin {
-            var moving = session
-            moving.isMoving = true
-            return moving
-        }
-        let distance = hypot(session.cursor.x - session.startCursor.x, session.cursor.y - session.startCursor.y)
-        let elapsed = ProcessInfo.processInfo.systemUptime - session.startTime
-        let isSomethingElse = distance > Self.notAWindowDragDistance && elapsed > Self.notAWindowDragDelay
-        return isSomethingElse ? nil : session
-    }
-
-    /// Shows, updates or hides the overlay for the session's cursor and modifier state.
     /// Mirrors WindowMouseSnap::MoveSizeUpdate.
-    private func updateZones(_ session: inout Session) {
-        guard session.modifiers.shift, let screen = ScreenGeometry.screen(containingQuartzPoint: session.cursor) else {
+    private func updateOverlay() {
+        guard detector.movingWindow != nil,
+              modifiers.shift,
+              let screen = ScreenGeometry.screen(containingQuartzPoint: cursor) else {
             // Leaving snapping mode clears the selection and the Ctrl anchor (SwitchSnappingMode).
-            session.highlighted.reset()
+            highlighted.reset()
             overlay.hide()
             return
         }
 
-        let workArea = screen.workArea
-        if workArea != session.workArea {
-            // The cursor moved to another screen (or this is the first update): load its layout.
-            // FancyZones also resets the highlighted zones here, so a Ctrl anchor never spans screens.
-            session.workArea = workArea
-            session.highlighted.reset()
-            session.zones = LayoutConfigurator.zones(
-                for: layouts.layout(forScreen: workArea.screenID),
-                workAreaWidth: workArea.width,
-                workAreaHeight: workArea.height
+        let current = screen.workArea
+        if current != workArea {
+            // First update, or the cursor moved to another screen: load that screen's layout.
+            // FancyZones resets the highlighted zones here too, so a Ctrl anchor never spans screens.
+            workArea = current
+            highlighted.reset()
+            zones = LayoutConfigurator.zones(
+                for: layouts.layout(forScreen: current.screenID),
+                workAreaWidth: current.width,
+                workAreaHeight: current.height
             )
         }
 
-        let relative = (
-            x: Int((session.cursor.x - workArea.quartzFrame.minX).rounded(.down)),
-            y: Int((session.cursor.y - workArea.quartzFrame.minY).rounded(.down))
-        )
-        session.highlighted.update(
-            point: relative,
-            layoutZones: session.zones,
-            sensitivityRadius: layouts.layout(forScreen: workArea.screenID).sensitivityRadius,
-            selectManyZones: session.modifiers.control
+        highlighted.update(
+            point: (
+                x: Int((cursor.x - current.quartzFrame.minX).rounded(.down)),
+                y: Int((cursor.y - current.quartzFrame.minY).rounded(.down))
+            ),
+            layoutZones: zones,
+            sensitivityRadius: layouts.layout(forScreen: current.screenID).sensitivityRadius,
+            selectManyZones: modifiers.control
         )
 
-        if session.zones.isEmpty {
+        if zones.isEmpty {
             overlay.hide()
         } else {
-            overlay.show(zones: session.zones, highlighted: session.highlighted.zones, on: workArea)
+            overlay.show(zones: zones, highlighted: highlighted.zones, on: current)
         }
     }
 
-    // MARK: - Modifier polling
+    // MARK: - Polling
 
-    private func startModifierPolling() {
-        stopModifierPolling()
-        let timer = Timer(timeInterval: Self.modifierPollInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.pollModifiers() }
+    private func startPolling() {
+        guard pollTimer == nil else { return }
+        let timer = Timer(timeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
         }
         // Common modes keep the timer firing while one of XZones' menus is open.
         RunLoop.main.add(timer, forMode: .common)
-        modifierPollTimer = timer
+        pollTimer = timer
     }
 
-    private func stopModifierPolling() {
-        modifierPollTimer?.invalidate()
-        modifierPollTimer = nil
-    }
-
-    private func pollModifiers() {
-        guard case .tracking(var session) = state, session.isMoving else {
-            stopModifierPolling()
+    private func tick() {
+        // If the button is already up, the mouse-up event was lost (e.g. the tap was briefly
+        // disabled). Treat it as the drop instead of leaving the overlay on screen.
+        guard NSEvent.pressedMouseButtons & 1 != 0 else {
+            log.notice("Mouse-up event was missed, finishing the drag from the poll")
+            drop()
             return
         }
-        let modifiers = DragModifiers.current
-        guard modifiers != session.modifiers else { return }
-        session.modifiers = modifiers
-        updateZones(&session)
-        state = .tracking(session)
+        if let location = CGEvent(source: nil)?.location {
+            cursor = location
+        }
+        refresh()
     }
 
     // MARK: - Drop
 
-    private func finish(at point: CGPoint) {
-        defer {
-            stopModifierPolling()
-            state = .idle
-            overlay.hide()
-        }
-        guard case .tracking(var session) = state, session.isMoving else { return }
+    private func drop() {
+        defer { endDrag() }
 
-        // Decide from the state at release, not from the last drag event or poll. This covers
-        // pressing Shift or Ctrl just before letting go without moving the mouse.
-        session.cursor = point
-        session.modifiers = DragModifiers.current
-        updateZones(&session)
+        // Decide from the state at release. This covers pressing Shift or Ctrl just before
+        // letting go without moving the mouse.
+        refresh()
 
-        let zoneIndices = session.highlighted.zones
-        guard let workArea = session.workArea,
-              let zoneRect = ZoneSelector.boundingRect(of: zoneIndices, in: session.zones) else { return }
+        guard let window = detector.movingWindow,
+              let workArea,
+              let zoneRect = ZoneSelector.boundingRect(of: highlighted.zones, in: zones) else { return }
 
         let target = CGRect(
             x: workArea.quartzFrame.minX + CGFloat(zoneRect.left),
@@ -226,13 +149,31 @@ final class DragSnapController {
             width: CGFloat(zoneRect.width),
             height: CGFloat(zoneRect.height)
         )
-        let window = session.window
-        log.debug("Snapping to zones \(zoneIndices) at \(target.debugDescription, privacy: .public)")
+        let currentFrame = WindowServer.frame(of: window.id) ?? window.frame
+        let zoneIndices = highlighted.zones
+        let log = self.log
 
-        // Let the window server finish its own drag handling first. Otherwise the final drag
-        // position can land after our move and win.
+        // Run the Accessibility calls after the event-tap callback has returned: they are IPC to
+        // the dragged app and can take a moment. This also lets the window server finish its own
+        // drag handling first, so the final drag position can't land after our move.
         DispatchQueue.main.async {
-            window.setFrame(target)
+            guard let axWindow = AXWindow.matching(pid: window.pid, frame: currentFrame) else {
+                log.error("No Accessibility window found for pid \(window.pid)")
+                return
+            }
+            guard axWindow.canBeSnapped else { return }
+            log.debug("Snapping to zones \(zoneIndices) at \(target.debugDescription, privacy: .public)")
+            axWindow.setFrame(target)
         }
+    }
+
+    private func endDrag() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+        detector.reset()
+        highlighted.reset()
+        workArea = nil
+        zones = []
+        overlay.hide()
     }
 }

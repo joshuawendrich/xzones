@@ -11,27 +11,28 @@ struct AXWindow {
     /// hung app would freeze XZones. Fail fast instead.
     private static let messagingTimeout: Float = 0.25
 
-    /// The window under a screen point (Quartz coordinates), e.g. the title bar that was clicked.
-    static func at(_ point: CGPoint) -> AXWindow? {
-        let systemWide = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(systemWide, messagingTimeout)
+    /// The Accessibility window of app `pid` that corresponds to a window-server frame.
+    ///
+    /// Public API offers no mapping from a window-server window ID to an AX element, so this
+    /// matches by frame. The size is a strong key (it doesn't change while a window moves), and
+    /// the position breaks ties, e.g. between two equally sized Finder windows. The app may report
+    /// its position a little late, so the closest window wins instead of requiring an exact match.
+    static func matching(pid: pid_t, frame: CGRect) -> AXWindow? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, messagingTimeout)
+        guard let elements = app.value(kAXWindowsAttribute) as? [AXUIElement] else { return nil }
 
-        var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &hit) == .success,
-              var current = hit else { return nil }
-
-        // The hit is usually a child (a button, the title, a web view). Walk up to its window.
-        for _ in 0..<32 {
-            if current.string(kAXRoleAttribute) == kAXWindowRole {
-                return AXWindow(current)
+        var best: (window: AXWindow, cost: CGFloat)?
+        for element in elements {
+            guard let window = AXWindow(element), let position = window.position, let size = window.size else { continue }
+            let sizeDifference = abs(size.width - frame.width) + abs(size.height - frame.height)
+            let distance = hypot(position.x - frame.minX, position.y - frame.minY)
+            let cost = distance + sizeDifference * 10
+            if cost < best?.cost ?? .infinity {
+                best = (window, cost)
             }
-            if let window = current.element(kAXWindowAttribute) {
-                return AXWindow(window)
-            }
-            guard let parent = current.element(kAXParentAttribute) else { return nil }
-            current = parent
         }
-        return nil
+        return best?.window
     }
 
     private init?(_ element: AXUIElement) {
@@ -97,18 +98,8 @@ private extension AXUIElement {
         return value
     }
 
-    func string(_ attribute: String) -> String? {
-        value(attribute) as? String
-    }
-
     func bool(_ attribute: String) -> Bool? {
         value(attribute) as? Bool
-    }
-
-    /// CF types can't be checked with `as?`, so compare the CF type ID before casting.
-    func element(_ attribute: String) -> AXUIElement? {
-        guard let value = value(attribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        return (value as! AXUIElement)
     }
 
     func point(_ attribute: String) -> CGPoint? {
