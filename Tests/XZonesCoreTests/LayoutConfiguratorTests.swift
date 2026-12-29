@@ -66,7 +66,7 @@ struct LayoutConfiguratorTests {
     @Test(arguments: [(1024, 768), (1280, 720), (1366, 768), (1440, 900), (1920, 1080)], [0, 10, 16])
     func allTemplatesProduceValidZonesInsideWorkArea(size: (Int, Int), spacing: Int) {
         for type in LayoutType.allCases where type != .blank {
-            for count in [10, LayoutSettings.maxZoneCount] {
+            for count in [10, 16] {
                 let zones = LayoutConfigurator.zones(for: settings(type, count: count, spacing: spacing), workAreaWidth: size.0, workAreaHeight: size.1)
                 #expect(zones.count == count, "\(type) with \(count) zones")
                 #expect(zones.map(\.index) == Array(0..<count), "\(type) with \(count) zones")
@@ -79,6 +79,37 @@ struct LayoutConfiguratorTests {
                 }
             }
         }
+    }
+
+    @Test func menuOffersOneToSixteenPlus32And64() {
+        #expect(LayoutSettings.zoneCountOptions == Array(1...16) + [32, 64])
+    }
+
+    @Test(arguments: [32, 64], [(1280, 775), (1440, 875), (1920, 1055), (2560, 1415)])
+    func gridAndPriorityGridFitLargeCountsOnCommonScreens(count: Int, size: (Int, Int)) {
+        for type in [LayoutType.grid, .priorityGrid] {
+            let zones = LayoutConfigurator.zones(for: settings(type, count: count, spacing: 16), workAreaWidth: size.0, workAreaHeight: size.1)
+            #expect(zones.count == count, "\(type) \(count) on \(size)")
+            #expect(zones.allSatisfy { $0.rect.right <= size.0 && $0.rect.bottom <= size.1 })
+        }
+    }
+
+    @Test func gridShapesFor32And64() {
+        // 32 -> 5 rows x 7 columns (the last zone stretches over 4 cells), 64 -> 8 x 8.
+        let grid32 = LayoutConfigurator.zones(for: settings(.grid, count: 32, spacing: 0), workAreaWidth: 700, workAreaHeight: 500)
+        #expect(Set(grid32.map(\.rect.top)).count == 5)
+        #expect(Set(grid32.map(\.rect.left)).count == 7)
+        // Column 4 starts at 4285 * 700 / 10000 = 299 (integer math, as in FancyZones).
+        #expect(grid32.last?.rect == ZoneRect(left: 299, top: 400, right: 700, bottom: 500))
+
+        let grid64 = LayoutConfigurator.zones(for: settings(.grid, count: 64, spacing: 0), workAreaWidth: 800, workAreaHeight: 800)
+        #expect(Set(grid64.map(\.rect.width)) == [100])
+        #expect(Set(grid64.map(\.rect.height)) == [100])
+    }
+
+    @Test func sixtyFourRowsWithSpacingDoNotFit() {
+        // 875 - 65 * 16 < 0: no room left for the zones. The menu disables this option.
+        #expect(LayoutConfigurator.zones(for: settings(.rows, count: 64, spacing: 16), workAreaWidth: 1440, workAreaHeight: 875).isEmpty)
     }
 
     @Test func gridWithSixteenZonesIsFourByFour() {

@@ -110,11 +110,18 @@ private final class ZonesView: NSView {
     }
 
     private func drawNumber(_ number: Int, in rect: CGRect, highlighted: Bool) {
+        let string = "\(number)"
+        // Fit the number into the zone: at most a third of its height and 70 % of its width.
+        // Digits are about 0.6 em wide in the system font.
+        let widthLimit = rect.width * 0.7 / (0.6 * CGFloat(string.count))
+        let fontSize = min(48, rect.height / 3, widthLimit)
+        guard fontSize >= 9 else { return } // Too small to read, e.g. 64 thin columns.
+
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: min(48, rect.height / 3), weight: .semibold),
+            .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
             .foregroundColor: highlighted ? NSColor.white : NSColor.black.withAlphaComponent(0.7),
         ]
-        let text = NSAttributedString(string: "\(number)", attributes: attributes)
+        let text = NSAttributedString(string: string, attributes: attributes)
         let size = text.size()
         text.draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2))
     }

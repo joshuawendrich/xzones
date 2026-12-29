@@ -98,10 +98,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if current.type.usesZoneCount {
             let countMenu = NSMenu()
-            for count in 1...LayoutSettings.maxZoneCount {
-                let item = ActionItem("\(count)") { [weak self] in
+            // Enable/disable items explicitly instead of letting AppKit decide from target/action.
+            countMenu.autoenablesItems = false
+            for count in LayoutSettings.zoneCountOptions {
+                if count > 16, countMenu.items.last?.isSeparatorItem == false {
+                    countMenu.addItem(.separator())
+                }
+                var candidate = current
+                candidate.zoneCount = count
+                // FancyZones silently drops a layout whose zones don't fit (e.g. 64 rows with
+                // spacing). Say so in the menu instead of showing an empty overlay.
+                let fits = !LayoutConfigurator.zones(for: candidate, workAreaWidth: workArea.width, workAreaHeight: workArea.height).isEmpty
+                let item = ActionItem(fits ? "\(count)" : "\(count) – doesn't fit this screen") { [weak self] in
                     self?.update(workArea) { $0.zoneCount = count }
                 }
+                item.isEnabled = fits
                 item.state = current.zoneCount == count ? .on : .off
                 countMenu.addItem(item)
             }
